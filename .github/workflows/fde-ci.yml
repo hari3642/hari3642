@@ -1,0 +1,25 @@
+name: FDE Portfolio Tests
+on:
+  push:
+    paths:
+      - 'prototypes/**'
+      - 'production-ready/**'
+      - '.github/workflows/fde-ci.yml'
+  pull_request:
+    paths:
+      - 'prototypes/**'
+      - 'production-ready/**'
+      - '.github/workflows/fde-ci.yml'
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m unittest discover -s prototypes/rule-routing-engine/tests -v
+      - run: python -m unittest discover -s production-ready/support-ticket-triage/tests -v

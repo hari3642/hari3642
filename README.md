@@ -4,6 +4,18 @@
 
 I build data pipelines for insurance and analytics teams. Much of my work involves keeping reports accurate when policies change, claims are revised, or source systems move to a new platform.
 
+## Forward Deployed Engineering Portfolio
+
+I am building reusable engineering foundations and turning them into independently runnable, customer-specific software.
+
+- **[Prototypes / skeleton models](prototypes/):** generic, extensible foundations with clearly documented limitations.
+- **[Problem-specific solutions](production-ready/):** standalone, downloadable applications with setup, tests and deployment instructions.
+- **[Rule routing skeleton](prototypes/rule-routing-engine/):** functional, tested, dependency-free base engine.
+- **[Customer support ticket triage API](production-ready/support-ticket-triage/):** self-contained Python HTTP API with SQLite persistence, API-key protection, Docker Compose, idempotency and CI. **Runnable reference, not yet internet-production certified.**
+- [Promotion and release criteria](docs/promotion-checklist.md).
+
+**Approach:** customer problem → reusable core → domain-specific solution → testing → deployment and operational feedback.
+
 ## Featured project
 
 ### [Claims reconciliation with Python and SQL](https://github.com/hari3642/hari3642/tree/main/claims)
