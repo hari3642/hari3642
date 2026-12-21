@@ -1,22 +1,27 @@
 # Hari Krishna Paladugu
 
-**Data Engineer · Python, PySpark, SQL, Databricks and AWS**
+**Data Engineer | Forward Deployed Engineering Portfolio**
 
-I build data pipelines for insurance and analytics teams. Much of my work involves keeping reports accurate when policies change, claims are revised, or source systems move to a new platform.
+I build data pipelines for insurance and analytics teams. My work focuses on keeping reports accurate when policies change, claims are revised, or source systems move to a new platform.
 
-## Forward Deployed Engineering Portfolio
+## Two ways to explore my work
 
-I am building reusable engineering foundations and turning them into independently runnable, customer-specific software.
+| Folder | What you'll find | Start here |
+| --- | --- | --- |
+| [Prototypes](prototypes/) | Reusable components and design sketches, each labeled by maturity | [Rule routing engine](prototypes/rule-routing-engine/) |
+| [Production-ready projects](production-ready/) | Standalone applications with setup instructions, tests, and deployment guidance | [Support ticket triage API](production-ready/support-ticket-triage/) |
 
-- **[Prototypes / skeleton models](prototypes/):** generic, extensible foundations with clearly documented limitations.
-- **[Problem-specific solutions](production-ready/):** standalone, downloadable applications with setup, tests and deployment instructions.
-- **[Rule routing skeleton](prototypes/rule-routing-engine/):** functional, tested, dependency-free base engine.
-- **[Customer support ticket triage API](production-ready/support-ticket-triage/):** self-contained Python HTTP API with SQLite persistence, API-key protection, Docker Compose, idempotency and CI. **Runnable reference, not yet internet-production certified.**
-- [Promotion and release criteria](docs/promotion-checklist.md).
+## From prototype to application
 
-**Approach:** customer problem → reusable core → domain-specific solution → testing → deployment and operational feedback.
+**How can a support team route a ticket consistently when a client retries a request?**
 
-## Featured project
+The [Python prototype](prototypes/rule-routing-engine/) uses configurable priorities to decide which rule wins. The [e-commerce support API](production-ready/support-ticket-triage/) applies that logic to returns, shipping, and billing tickets. It stores assignments in SQLite so a retry with the same external ID and matching data can reuse the existing ticket. Conflicting data returns HTTP 409.
+
+**Try it locally.** Follow the [quick start](production-ready/support-ticket-triage/), submit the same ticket twice with an external ID, then change its summary and resubmit. Check which requests return the same ticket and which trigger a conflict.
+
+**Deployment status.** The API is a runnable reference with automated tests and Docker Compose configuration. It has not been security-audited or deployed to a public cloud. See the [release checklist](docs/promotion-checklist.md) for how I assess readiness.
+
+## Insurance data engineering
 
 ### [Claims reconciliation with Python and SQL](https://github.com/hari3642/hari3642/tree/main/claims)
 
