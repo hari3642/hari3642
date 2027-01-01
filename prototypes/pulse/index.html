@@ -5,9 +5,9 @@
 <main id=gate><strong>∿ PULSE / PRIVATE</strong><h1>Unlock your dashboard</h1><p>Enter the passphrase you set in the console. Access expires after 15 minutes.</p><input style="width:260px" type=password autocomplete=off id=pass> <button id=unlock>Unlock</button><p id=msg></p></main><main id=panel hidden><header><strong>∿ PULSE</strong><small id=status>Connecting…</small><button id=csv>Export CSV ↓</button><button id=logout>Lock</button></header>
 <h1>Local AI monitor</h1><div class=row><p id=machine></p><label>Temperature alert <input type=number min=40 max=100 value=80 id=limit> °C</label></div><p id=notice></p>
 <div class=grid><section id=a></section><section id=b></section><section id=c></section><section id=d></section>
-<section class=full><h2>Session totals · since launch</h2>
+<section class=full><h2>Dashboard session · since launch</h2>
 <div style="overflow:auto"><table style="width:100%;text-align:left;white-space:nowrap;border-spacing:12px"><tr><th>Local jobs</th><th>Input</th><th>Output</th><th style="color:#6ce5cb">Tokens saved (est.)</th><th>Laptop W (est.)</th><th>Laptop Wh (est.)</th><th>GPU Wh</th></tr><tr id=stats></tr></table></div>
-<p id=lifetime></p><p id=coverage></p><p>Est. saved = input + output for replacement jobs below. Qwen counts differ from cloud billing. Other apps and benchmarks excluded.</p>
+<div class=row><p id=lifetime></p><small id=syncLabel role=status style="color:#69e5cf"></small></div><p id=coverage></p><p>Est. saved = input + output for tracked replacement jobs. Qwen counts differ from cloud billing. Other apps and benchmarks excluded.</p>
 <details><summary>Calibrate laptop power</summary><p>Illustrative defaults only. Enter wall-meter readings for your laptop. Estimates interpolate using the higher CPU or GPU utilization. Changes apply to future samples. GPU energy overlaps laptop energy.</p>
 <label>Idle W <input id=idle type=number value=25></label> <label>Full load W <input id=load type=number value=90></label> <button id=apply>Apply</button> <small id=feedback></small></details></section>
 <section class=full><h2>Run locally instead of using cloud AI</h2><textarea autocomplete=off maxlength=5000 id=question style="background:#09121b;color:white;width:100%;padding:12px;border:1px solid #365064;border-radius:8px" rows=3 placeholder="Enter one task you would otherwise send to the cloud"></textarea><p><button id=ask>Run on Qwen</button>　Up to 512 output tokens · answers stay in this tab</p><p id=answer style="white-space:pre-wrap"></p></section>
@@ -16,7 +16,7 @@
 <section class=half><h2>Ollama · loaded models</h2><div id=models></div></section>
 <section class=half><div class=row><h2>Generation test</h2><button id=run>Run test</button></div><div id=result></div><p>Qwen 2.5 3B · up to 120 output tokens</p></section>
 <section class=full><h2>Windows resources</h2><div id=storage></div></section></div>
-<footer>Local only · Samples every ~5 seconds · Last 720 readings kept in memory. Export before stopping. The alert is a visual reminder only. A dash means no reading. GPU allocation describes where the model is stored. Utilization measures current activity.</footer></main>
+<footer>Private dashboard · GitHub sync shares cumulative job and token counts · Samples every ~5 seconds · Last 720 readings kept in memory. Export before stopping. The alert is a visual reminder only. A dash means no reading. GPU allocation describes where the model is stored. Utilization measures current activity.</footer></main>
 <script>
 const $=id=>document.getElementById(id), fmt=(v,u='')=>v==null?'—':v+u
 let rows=[],test={}
@@ -43,7 +43,9 @@ $('machine').textContent=(s.name||'NVIDIA GPU unavailable')+'   /   '+fmt(s.stat
 $('stats').innerHTML=[totals.requests,totals.input_tokens,totals.output_tokens,totals.saved_est,s.system_w_est,s.system_wh_est,s.gpu_wh].map(x=>'<td>'+fmt(x)+'</td>').join('')
 $('coverage').textContent='Estimated laptop energy over '+s.covered_s+' s · '+s.idle_w+'–'+s.load_w+' W assumptions · GPU sensor coverage '+s.gpu_s+' s. Missing intervals excluded.'
 if(!$('idle').dataset.init){$('idle').value=s.idle_w;$('load').value=s.load_w;$('idle').dataset.init='1'}
-$("lifetime").textContent="On this PC · "+totals.lifetime_jobs.toLocaleString()+" local jobs completed · "+totals.lifetime.toLocaleString()+" estimated cloud tokens saved. Run Publish.cmd to share both totals on GitHub.";let hot=s.temp!=null&&s.temp>=+$('limit').value
+$("lifetime").textContent="All tracked jobs on this PC · "+totals.lifetime_jobs.toLocaleString()+" local jobs completed · "+totals.lifetime.toLocaleString()+" estimated cloud tokens saved."
+$('syncLabel').textContent='GitHub · '+totals.github
+let hot=s.temp!=null&&s.temp>=+$('limit').value
 $('notice').textContent=hot?'Temperature reached your alert setting. Pause heavy work and check cooling.':s.temp==null?'GPU telemetry unavailable. Check nvidia-smi.':''
 card('a','GPU temperature',fmt(s.temp,'°C'),'Alert at '+Number($('limit').value)+'°C')
 card('b','GPU utilization',fmt(s.gpu,'%'),'Current workload')

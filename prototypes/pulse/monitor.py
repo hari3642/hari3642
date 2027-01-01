@@ -1,13 +1,15 @@
-from counter import record_job, totals
+import sqlite3
+from counter import totals
+from pulse_job import api, generate
+from publish import SyncWorker
 import ctypes as c, csv, io, json, shutil, subprocess, time, threading, webbrowser, secrets
 from pathlib import Path
-from urllib.request import Request, build_opener, ProxyHandler
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from collections import deque
 home=Path(__file__).parent
 history=deque(maxlen=720)
 lock=threading.Lock()
-key=secrets.token_hex(16)
+sync=SyncWorker()
 bench={}
 kernel=c.WinDLL("kernel32")
 kernel.GetTickCount64.restype=c.c_ulonglong
@@ -17,9 +19,6 @@ def cpu():
     i,k,u=[v.value for v in vals]
     return i,k+u
 prev=cpu()
-def api(path,data=None):
-    req=Request('http://127.0.0.1:11434/api/'+path,json.dumps(data).encode() if data else None,{'Content-Type':'application/json'})
-    with build_opener(ProxyHandler({})).open(req,timeout=90 if data else 2) as r:return json.load(r)
 def sample():
     global prev
     idle,total=cpu()
@@ -53,6 +52,10 @@ def collect():
         start=time.monotonic()
         reading=sample()
         with lock:
+            try:
+                counts["lifetime"],counts["lifetime_jobs"]=totals()
+            except (OSError, sqlite3.Error):
+                pass  # Keep collecting hardware readings while SQLite is busy.
             account(reading)
             history.append(reading)
         time.sleep(max(1,5-time.monotonic()+start))
@@ -85,12 +88,11 @@ def account(d):
                 else:energy+=wh;seconds+=dt
     d.update(counts,system_wh_est=round(energy,4) if seconds else None,gpu_wh=round(gpu_energy,4) if gpu_seconds else None,covered_s=seconds,gpu_s=gpu_seconds,idle_w=idle_w,load_w=load_w)
 def task(prompt):
-    x=api('generate',dict(model='qwen2.5:3b',prompt=prompt,stream=False,options=dict(num_predict=512)))
-    if x.get('error') or x.get('done') is not True or not isinstance(x.get('response'),str):
-        raise ValueError("Incomplete Ollama response")
+    x=generate(prompt)
+    sync.wake.set()
     a,b=x['prompt_eval_count'],x['eval_count']
     with lock:
-        counts['lifetime'],counts['lifetime_jobs']=record_job(a,b)
+        counts['lifetime'],counts['lifetime_jobs']=totals()
         counts['requests']+=1
         counts['input_tokens']+=a
         counts['output_tokens']+=b
@@ -114,8 +116,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():return self.send_error(403)
         if self.path=='/':return self.send((home/'index.html').read_text(encoding='utf8'),'text/html')
         if not self.auth():return self.send_error(401)
-        with lock:rows=list(history)
-        if self.path=='/data':return self.send(json.dumps([rows,bench,counts]))
+        with lock:
+            rows=list(history)
+            visible=dict(counts, github=sync.message)
+        if self.path=='/data':return self.send(json.dumps([rows,bench,visible]))
         if self.path=='/samples.csv':
             f=io.StringIO()
             w=csv.DictWriter(f,fieldnames='t cpu ram capacity temp gpu used cap watts uptime requests input_tokens output_tokens saved_est lifetime_jobs lifetime system_w_est system_wh_est covered_s gpu_wh gpu_s idle_w load_w'.split(),extrasaction='ignore')
@@ -175,6 +179,7 @@ if __name__=='__main__':
         print('Too short or mismatch. Try again.')
     code=digest(phrase)
     del phrase
+    threading.Thread(target=sync.run, daemon=True).start()
 
     print("Open http://"+host+"   |   Ctrl+C to stop")
     webbrowser.open('http://'+host)

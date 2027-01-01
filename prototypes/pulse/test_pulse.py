@@ -74,10 +74,11 @@ class PulseTests(unittest.TestCase):
             monitor.test()
             self.assertEqual(monitor.bench["state"], "Complete")
             self.assertEqual(totals(), (0, 0))
+        with patch("pulse_job.api", return_value=response):
             monitor.task("example")
-        with patch.object(monitor, "api", return_value=dict(response, done=False)):
+        with patch("pulse_job.api", return_value=dict(response, done=False)):
             self.assertRaises(ValueError, monitor.task, "incomplete")
-        with patch.object(monitor, "api", side_effect=TimeoutError):
+        with patch("pulse_job.api", side_effect=TimeoutError):
             self.assertRaises(TimeoutError, monitor.task, "failed")
         self.assertEqual(totals(), (30, 1))
 
