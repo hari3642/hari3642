@@ -6,9 +6,11 @@ I build data pipelines for insurance and analytics teams. Much of my work involv
 
 ## [Pulse · Local AI dashboard](https://github.com/hari3642/hari3642/tree/main/prototypes/pulse)
 
-**Estimated cloud tokens saved**  ·  **<!-- pulse-count -->0<!-- /pulse-count -->**
+| Local jobs completed | Estimated cloud tokens saved |
+| ---: | ---: |
+| <!-- pulse-jobs -->0<!-- /pulse-jobs --> | <!-- pulse-count -->0<!-- /pulse-count --> |
 
-I run selected tasks locally with Ollama. This counter adds the input and output tokens for jobs I choose to run locally in place of a cloud request. I publish the cumulative estimate manually. Benchmarks are excluded.
+I count each successful task I run through Pulse in place of a cloud request. The token estimate adds local input and output tokens. I publish both totals manually and exclude benchmarks and failed requests.
 
 ## Forward Deployed Engineering Portfolio
 

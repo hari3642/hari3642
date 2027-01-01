@@ -43,7 +43,7 @@ $('machine').textContent=(s.name||'NVIDIA GPU unavailable')+'   /   '+fmt(s.stat
 $('stats').innerHTML=[totals.requests,totals.input_tokens,totals.output_tokens,totals.saved_est,s.system_w_est,s.system_wh_est,s.gpu_wh].map(x=>'<td>'+fmt(x)+'</td>').join('')
 $('coverage').textContent='Estimated laptop energy over '+s.covered_s+' s · '+s.idle_w+'–'+s.load_w+' W assumptions · GPU sensor coverage '+s.gpu_s+' s. Missing intervals excluded.'
 if(!$('idle').dataset.init){$('idle').value=s.idle_w;$('load').value=s.load_w;$('idle').dataset.init='1'}
-$("lifetime").textContent="Lifetime estimate on this PC: "+totals.lifetime.toLocaleString()+" tokens. Use Publish.cmd to update GitHub.";let hot=s.temp!=null&&s.temp>=+$('limit').value
+$("lifetime").textContent="On this PC · "+totals.lifetime_jobs.toLocaleString()+" local jobs completed · "+totals.lifetime.toLocaleString()+" estimated cloud tokens saved. Run Publish.cmd to share both totals on GitHub.";let hot=s.temp!=null&&s.temp>=+$('limit').value
 $('notice').textContent=hot?'Temperature reached your alert setting. Pause heavy work and check cooling.':s.temp==null?'GPU telemetry unavailable. Check nvidia-smi.':''
 card('a','GPU temperature',fmt(s.temp,'°C'),'Alert at '+Number($('limit').value)+'°C')
 card('b','GPU utilization',fmt(s.gpu,'%'),'Current workload')

@@ -1,4 +1,4 @@
-from counter import total
+from counter import record_job, totals
 import ctypes as c, csv, io, json, shutil, subprocess, time, threading, webbrowser, secrets
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
@@ -66,7 +66,8 @@ def test():
 code=secrets.token_hex(10)
 session=''
 expires=0
-counts=dict(lifetime=total(),requests=0,input_tokens=0,output_tokens=0,saved_est=0)
+initial=totals()
+counts=dict(lifetime=initial.tokens,lifetime_jobs=initial.jobs,requests=0,input_tokens=0,output_tokens=0,saved_est=0)
 idle_w,load_w=25.,90.
 energy=gpu_energy=seconds=gpu_seconds=0.
 def account(d):
@@ -85,9 +86,11 @@ def account(d):
     d.update(counts,system_wh_est=round(energy,4) if seconds else None,gpu_wh=round(gpu_energy,4) if gpu_seconds else None,covered_s=seconds,gpu_s=gpu_seconds,idle_w=idle_w,load_w=load_w)
 def task(prompt):
     x=api('generate',dict(model='qwen2.5:3b',prompt=prompt,stream=False,options=dict(num_predict=512)))
+    if x.get('error') or x.get('done') is not True or not isinstance(x.get('response'),str):
+        raise ValueError("Incomplete Ollama response")
     a,b=x['prompt_eval_count'],x['eval_count']
     with lock:
-        counts['lifetime']=total(a+b)
+        counts['lifetime'],counts['lifetime_jobs']=record_job(a,b)
         counts['requests']+=1
         counts['input_tokens']+=a
         counts['output_tokens']+=b
@@ -115,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/data':return self.send(json.dumps([rows,bench,counts]))
         if self.path=='/samples.csv':
             f=io.StringIO()
-            w=csv.DictWriter(f,fieldnames='t cpu ram capacity temp gpu used cap watts uptime requests input_tokens output_tokens saved_est system_w_est system_wh_est covered_s gpu_wh gpu_s idle_w load_w'.split(),extrasaction='ignore')
+            w=csv.DictWriter(f,fieldnames='t cpu ram capacity temp gpu used cap watts uptime requests input_tokens output_tokens saved_est lifetime_jobs lifetime system_w_est system_wh_est covered_s gpu_wh gpu_s idle_w load_w'.split(),extrasaction='ignore')
             w.writeheader()
             w.writerows(rows)
             return self.send(f.getvalue(),'text/csv')
