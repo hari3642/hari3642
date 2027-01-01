@@ -6,6 +6,9 @@ echo Commit times and changes to these totals will be public. No prompts are pub
 py -3.12 --version
 if errorlevel 1 goto fail
 set "PATH=%PATH%;%ProgramFiles%\GitHub CLI;%LOCALAPPDATA%\Programs\GitHub CLI"
+if /I not "%~1"=="--link-only" echo Starting the private dashboard in a separate window. Set the passphrase there.
+if /I not "%~1"=="--link-only" start "Pulse local server" "%ComSpec%" /d /c Start.cmd
+echo This window handles GitHub only. The local server can run without it.
 where gh.exe >nul 2>nul
 if errorlevel 1 (
     echo Installing GitHub CLI with Windows Package Manager...
@@ -23,9 +26,10 @@ if errorlevel 1 (
 )
 py -3.12 publish.py --connect
 if errorlevel 1 goto fail
-call Start.cmd
-exit /b
+echo You can close this setup window. Keep the Pulse local server window open.
+pause
+exit /b 0
 :fail
-echo Setup did not finish. See the message above.
+echo GitHub setup did not finish. You can retry with LinkGitHub.cmd.
 pause
 exit /b 1

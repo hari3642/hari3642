@@ -1,6 +1,17 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Pulse • Local AI</title>
 <style>
 *{box-sizing:border-box}body{background:#09121b;color:#eef6fa;font:15px system-ui;margin:0}main{max-width:1150px;margin:auto;padding:32px 4%}header,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}header{border-bottom:1px solid #293747;padding-bottom:20px}strong{letter-spacing:3px;color:#69e5cf}h1{font-size:30px;margin:26px 0 6px}h2{font-size:16px;margin:0 0 14px}small,p,label,footer{color:#a1b5c7;font-size:13px}p{margin:6px 0;line-height:1.7}section{background:#111f2d;border:1px solid #253849;border-radius:15px;padding:19px;min-width:0;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:20px 0}.half{grid-column:span 2}.full{grid-column:1/-1}b{display:block;font-size:30px;margin:9px 0;font-variant-numeric:tabular-nums}button,a,select,input{background:#192d40;color:white;border:1px solid #365064;padding:9px;border-radius:8px;text-decoration:none;font:inherit}button,a,select{cursor:pointer}button{background:#6ce5cb;color:#09231f;font-weight:650}button:disabled{opacity:.55}input{width:70px}canvas{width:100%;height:175px;display:block}progress{width:100%;accent-color:#62ddc4;height:10px}#notice{color:#ffbe75}footer{line-height:1.7}@media(max-width:740px){.grid{grid-template-columns:repeat(2,1fr)}.half{grid-column:span 2}section{padding:13px}b{font-size:23px}}
+
+#question{display:block;background:#09121b;color:white;width:100%;padding:12px;border:1px solid #365064;border-radius:8px;resize:vertical;font:inherit}
+#answer{white-space:pre-wrap;max-height:360px;overflow:auto;color:#eef6fa}
+#work button{font-size:13px}
+#joblist{margin-top:10px;max-height:280px;overflow:auto}
+.job{border-top:1px solid #253849;display:grid;grid-template-columns:1fr 1fr auto;align-items:center;min-height:46px;gap:10px;font-size:14px}
+.job span:last-child{justify-self:end}
+#work .secondary{background:#192d40;color:#dce6f1}
+#work .row{margin:8px 0}
+#jobnote{color:#ffbe75}
+@media(max-width:480px){.job{font-size:12px;gap:5px}#work button{font-size:12px}}
 </style>
 <main id=gate><strong>∿ PULSE / PRIVATE</strong><h1>Unlock your dashboard</h1><p>Enter the passphrase you set in the console. Access expires after 15 minutes.</p><input style="width:260px" type=password autocomplete=off id=pass> <button id=unlock>Unlock</button><p id=msg></p></main><main id=panel hidden><header><strong>∿ PULSE</strong><small id=status>Connecting…</small><button id=csv>Export CSV ↓</button><button id=logout>Lock</button></header>
 <h1>Local AI monitor</h1><div class=row><p id=machine></p><label>Temperature alert <input type=number min=40 max=100 value=80 id=limit> °C</label></div><p id=notice></p>
@@ -10,7 +21,15 @@
 <div class=row><p id=lifetime></p><small id=syncLabel role=status style="color:#69e5cf"></small></div><p id=coverage></p><p>Est. saved = input + output for tracked replacement jobs. Qwen counts differ from cloud billing. Other apps and benchmarks excluded.</p>
 <details><summary>Calibrate laptop power</summary><p>Illustrative defaults only. Enter wall-meter readings for your laptop. Estimates interpolate using the higher CPU or GPU utilization. Changes apply to future samples. GPU energy overlaps laptop energy.</p>
 <label>Idle W <input id=idle type=number value=25></label> <label>Full load W <input id=load type=number value=90></label> <button id=apply>Apply</button> <small id=feedback></small></details></section>
-<section class=full><h2>Run locally instead of using cloud AI</h2><textarea autocomplete=off maxlength=5000 id=question style="background:#09121b;color:white;width:100%;padding:12px;border:1px solid #365064;border-radius:8px" rows=3 placeholder="Enter one task you would otherwise send to the cloud"></textarea><p><button id=ask>Run on Qwen</button>　Up to 512 output tokens · answers stay in this tab</p><p id=answer style="white-space:pre-wrap"></p></section>
+<section class=full id=work>
+<div class=row><h2>Local job queue</h2><small id=worker aria-live=polite>Connecting…</small></div>
+<textarea autocomplete=off maxlength=5000 id=question rows=3 placeholder="Enter one task you would otherwise send to the cloud"></textarea>
+<div class=row><button id=ask>Run on Qwen</button><small>One job at a time · 512 output tokens per job</small>
+<button id=pause class=secondary>Pause queue</button><button id=clear class=secondary>Clear results</button></div>
+<p id=jobnote role=status></p><div id=joblist></div>
+<div id=output hidden><div class=row><strong id=answerLabel></strong><button id=hide class=secondary>Hide</button></div><p id=answer></p></div>
+<p>Queued work continues when you lock the dashboard. Pause holds waiting jobs. The last 10 results stay in local memory for up to 15 minutes or until you clear them. Stopping Pulse discards the queue.</p>
+</section>
 <section class=full><div class=row><h2>GPU history</h2><select id=span><option value=300>5 minutes</option><option value=900>15 minutes</option><option value=3600>1 hour</option></select></div>
 <p><span style="color:#ffbb78">● Temperature °C</span>　<span style="color:#66e5cd">● Utilization %</span>　<span id=peak></span></p><canvas id=plot></canvas></section>
 <section class=half><h2>Ollama · loaded models</h2><div id=models></div></section>
@@ -52,18 +71,18 @@ card('b','GPU utilization',fmt(s.gpu,'%'),'Current workload')
 card('c','Video memory',s.cap&&s.used!=null?Math.round(100*s.used/s.cap)+'%':'—',fmt(s.used)+' / '+fmt(s.cap)+' MiB')
 card('d','CPU utilization',fmt(s.cpu,'%'),'All logical processors')
 $('models').textContent=s.models?.length?s.models.map(x=>x.name+' · '+x.size+' GiB · '+x.pct+'% GPU · '+fmt(x.context)+' context tokens').join(' | '):s.models?'Online · no model loaded':'API unavailable · open Ollama'
-$('run').disabled=hot||!s.models||test.state==='Running'
+$('run').disabled=hot||!s.models||queue.checking||queue.paused||queue.active||queue.waiting>0
 $('result').textContent=test.rate!=null?test.rate+' tokens/s · '+test.tokens+' generated · '+fmt(test.prompt)+' prompt tokens · '+test.seconds+' s total · '+test.load+' ms load · '+test.at:test.state||'Run a local prompt to measure speed.'
 $('storage').innerHTML=''
 for(let [name,free,total] of [['RAM',s.capacity-s.ram,s.capacity],...['C','D'].map(k=>[k+' drive',...(s[k]||[])])]){
 $('storage').innerHTML+='<p>'+name+'　'+(total?free.toFixed(1)+' GiB free of '+total+' GiB':'—')+'</p>'+(total?'<progress max="'+total+'" value="'+(total-free)+'"></progress>':'')}
 draw()}
-let token='',totals={},timer
+let token='',totals={},timer,queue={},selected=null,follow=null,busy=false,requestNum=0,applied=0
 function closeView(){token='';document.body.replaceChildren();location.replace('/')}
 async function call(path,data){
 const r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined})
 if(r.status===401&&token)closeView()
-if(!r.ok)throw Error()
+if(!r.ok)throw Error(String(r.status))
 return r}
 $('unlock').onclick=async()=>{
 try{token=await (await call('/login',{code:$('pass').value})).json();$('pass').value='';$('gate').hidden=true;$('panel').hidden=false;timer=setTimeout(closeView,900000);refresh()}
@@ -73,14 +92,85 @@ $('logout').onclick=()=>{call('/logout',{}).catch(()=>{}).finally(closeView)}
 window.addEventListener('pageshow',e=>{if(e.persisted)closeView()})
 $('csv').onclick=async()=>{let a=document.createElement('a');a.download='Pulse.csv';a.href=URL.createObjectURL(await (await call('/samples.csv')).blob());a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 $('apply').onclick=async()=>{try{await call('/settings',{idle:$('idle').value,load:$('load').value});$('feedback').textContent='Applied to future samples'}catch{$('feedback').textContent='Check values. Enter 0 < idle ≤ load ≤ 1000.'}}
-$('ask').onclick=async()=>{if(!$('question').value.trim())return
-$('ask').disabled=true;$('answer').textContent='Running locally…'
-try{let r=await(await call('/ask',{prompt:$('question').value})).json();$('answer').textContent=r.answer+' • '+r.tokens+' local tokens';refresh()}
-catch{$('answer').textContent='Request failed. Check Ollama and qwen2.5:3b.'}finally{$('ask').disabled=false}}
-async function refresh(){if(!token)return
-try{[rows,test,totals]=await (await call('/data')).json();render()}catch{$('status').textContent='Disconnected · readings frozen';$('run').disabled=true}}
-$('run').onclick=async()=>{$('run').disabled=true;await call('/test',{});refresh()}
-$('limit').onchange=render;$('span').onchange=draw;window.onresize=draw;setInterval(refresh,5000)
+function note(s){$('jobnote').textContent=s}
+function hideResult(){
+ selected=null;follow=null;$('answer').textContent='';$('output').hidden=true
+}
+async function showResult(id){
+ selected=id;follow=null
+ try{
+  const r=await(await call('/jobs/'+id)).json()
+  if(selected!==id)return
+  $('answerLabel').textContent='JOB '+id+' · '+r.tokens+' TOKENS'
+  $('answer').textContent=r.answer;$('output').hidden=false
+ }catch{if(selected===id){hideResult();note('Result unavailable. It may have expired.')}}
+}
+async function action(path,data){
+ try{await call(path,data);note('');await refresh()}
+ catch{note('The queue changed or the server is unavailable. Check its status.');refresh()}
+}
+function renderJobs(){
+ const q=queue
+ if(!q.jobs)return
+ const state=q.paused?(q.active?'Pausing after current job':'Paused'):q.checking?'Benchmark running':q.active?'Running':'Ready'
+ $('worker').textContent=state+' · '+q.waiting+' / '+q.capacity+' waiting'
+ $('pause').textContent=q.paused?'Resume queue':'Pause queue'
+ $('ask').disabled=busy||q.waiting>=q.capacity
+ $('clear').disabled=!q.jobs.some(j=>j.state==='Complete'||j.state==='Failed')
+ const id=q.jobs.map(j=>j.id+'-'+j.state).join('|')
+ const area=$('joblist')
+ if(area.dataset.signature!==id){
+  area.dataset.signature=id
+  area.replaceChildren()
+  if(!q.jobs.length)area.textContent='No jobs yet'
+  for(const j of q.jobs){
+   let row=document.createElement('div');row.className='job'
+   let name=document.createElement('span');name.textContent='Job '+j.id
+   let status=document.createElement('span');status.textContent=j.state
+   status.style.color=j.state==='Failed'?'#ffbe75':j.state==='Complete'?'#6ce5cb':'#c2d4ea'
+   let tools=document.createElement('span')
+   if(j.state==='Complete'||j.state==='Waiting'){
+    let btn=document.createElement('button');btn.className='secondary'
+    if(j.state==='Complete'){
+     btn.textContent='View · '+j.tokens+' tokens';btn.onclick=()=>showResult(j.id)
+    }else{
+     btn.textContent='Cancel';btn.onclick=()=>action('/cancel',{id:j.id})
+    }
+    tools.append(btn)
+   }else tools.textContent=j.state==='Failed'?'Check Ollama':'Qwen 2.5'
+   row.append(name,status,tools);area.append(row)
+  }
+ }
+ if(selected!==null&&!q.jobs.some(j=>j.id===selected))hideResult()
+ const latest=q.jobs.find(j=>j.id===follow)
+ if(latest?.state==='Complete'){note('');showResult(latest.id)}
+ else if(latest?.state==='Failed'){note('Job failed. Check Ollama and qwen2.5:3b.');follow=null}
+}
+$('hide').onclick=hideResult
+$('pause').onclick=()=>action('/pause',{paused:!queue.paused})
+$('clear').onclick=()=>{hideResult();action('/clear',{})}
+$('ask').onclick=async()=>{
+ const prompt=$('question').value
+ if(!prompt.trim()||busy)return
+ busy=true;$('ask').disabled=true
+ try{
+  const j=await(await call('/jobs',{prompt})).json()
+  if($('question').value===prompt)$('question').value=''
+  hideResult();follow=j.id;note('Job '+j.id+' accepted.')
+ }catch(e){note(e.message==='429'?'Queue full. Wait or cancel a waiting job.':'Could not confirm submission. Check the queue before retrying.')}
+ finally{busy=false;$('ask').disabled=false;refresh()}
+}
+async function refresh(){
+ if(!token)return
+ const n=++requestNum
+ try{
+  let data=await(await call('/data')).json()
+  if(n<applied)return
+  applied=n;[rows,test,totals,queue]=data;renderJobs();render()
+ }catch{$('status').textContent='Disconnected · readings frozen';$('run').disabled=true;$('ask').disabled=true}
+}
+$('run').onclick=()=>{ $('run').disabled=true;action('/test',{}) }
+$('limit').onchange=render;$('span').onchange=draw;window.onresize=draw;setInterval(()=>{if(!busy && (queue.active||queue.checking||follow!==null))refresh()},1600);setInterval(refresh,5000)
 </script>
 
 

@@ -1,5 +1,6 @@
 import sqlite3
 from counter import totals
+from job_queue import JobQueue, QueueFull
 from pulse_job import api, generate
 from publish import SyncWorker
 import ctypes as c, csv, io, json, shutil, subprocess, time, threading, webbrowser, secrets
@@ -98,6 +99,9 @@ def task(prompt):
         counts['output_tokens']+=b
         counts['saved_est']+=a+b
     return dict(answer=x['response'],tokens=a+b)
+jobs=JobQueue(task)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,data,kind='application/json',status=200):
@@ -119,7 +123,13 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             rows=list(history)
             visible=dict(counts, github=sync.message)
-        if self.path=='/data':return self.send(json.dumps([rows,bench,visible]))
+        if self.path=='/data':return self.send(json.dumps([rows,bench,visible,jobs.status()]))
+        if self.path.startswith('/jobs/'):
+            value=self.path[6:]
+            if not value.isascii() or not value.isdigit() or len(value)>15:return self.send_error(400)
+            answer=jobs.answer(int(value))
+            if answer is None:return self.send_error(404)
+            return self.send(json.dumps(answer))
         if self.path=='/samples.csv':
             f=io.StringIO()
             w=csv.DictWriter(f,fieldnames='t cpu ram capacity temp gpu used cap watts uptime requests input_tokens output_tokens saved_est lifetime_jobs lifetime system_w_est system_wh_est covered_s gpu_wh gpu_s idle_w load_w'.split(),extrasaction='ignore')
@@ -150,18 +160,25 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<a<=b<=1000:raise ValueError()
             except Exception:return self.send_error(400)
             with lock:idle_w,load_w=a,b
-        elif self.path=='/ask':
-            prompt=data.get('prompt')
-            if not isinstance(prompt,str) or not 0<len(prompt.strip())<=5000:return self.send_error(400)
-            try:result=task(prompt)
-            except Exception:return self.send_error(502)
+        elif self.path in ('/jobs','/ask'):
+            try:job=jobs.submit(data.get('prompt'))
+            except ValueError:return self.send_error(400)
+            except QueueFull:return self.send_error(429)
+            if self.path=='/jobs':return self.send(json.dumps({'id':job.id}),status=202)
+            # Preserve the original synchronous endpoint for existing clients.
+            result=job.future.result()
             if not self.auth():return self.send_error(401)
+            if result is None:return self.send_error(502)
             return self.send(json.dumps(result))
+        elif self.path=='/pause':
+            if type(data.get('paused')) is not bool:return self.send_error(400)
+            jobs.set_paused(data['paused'])
+        elif self.path=='/cancel':
+            if type(data.get('id')) is not int or not jobs.cancel(data['id']):return self.send_error(409)
+        elif self.path=='/clear':
+            jobs.clear()
         elif self.path=='/test':
-            with lock:
-                if bench.get('state')!='Running':
-                    bench={'state':'Running'}
-                    threading.Thread(target=test,daemon=True).start()
+            if not jobs.benchmark(test):return self.send_error(409)
         else:return self.send_error(404)
         self.send('{}')
 if __name__=='__main__':
@@ -179,12 +196,16 @@ if __name__=='__main__':
         print('Too short or mismatch. Try again.')
     code=digest(phrase)
     del phrase
+    jobs.start()
     threading.Thread(target=sync.run, daemon=True).start()
 
     print("Open http://"+host+"   |   Ctrl+C to stop")
     webbrowser.open('http://'+host)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
+    finally:
+        jobs.close()
+        server.server_close()
 
 
 
