@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from threading import Condition, Thread
 from time import monotonic
 
+from thermal import ThermalHold, ThermalStop
+
 
 class QueueFull(Exception):
     pass
@@ -20,7 +22,8 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, run, capacity=8, keep=10, ttl=900):
+    def __init__(self, run, capacity=8, keep=10, ttl=900, guard=None):
+        self.guard = guard
         self.run = run
         self.capacity = capacity
         self.keep = keep
@@ -43,7 +46,12 @@ class JobQueue:
         while self.recent and self.recent[-1].finished <= cutoff:
             self.recent.pop()
 
-    def submit(self, prompt):
+    def _blocked(self):
+        return self.guard is not None and not self.guard.ready()
+
+    def submit(self, prompt, limit=None):
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 512):
+            raise ValueError("Output limit must be between 1 and 512 tokens.")
         if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 5000 or len(prompt) > 5000:
             raise ValueError("Enter 1 to 5,000 characters.")
         with self.cv:
@@ -51,7 +59,7 @@ class JobQueue:
                 raise QueueFull
             self.sequence += 1
             job = Job(self.sequence)
-            self.waiting.append((job, prompt))
+            self.waiting.append((job, prompt, limit))
             self.cv.notify_all()
             return job
 
@@ -63,7 +71,7 @@ class JobQueue:
     def cancel(self, job_id):
         with self.cv:
             for item in self.waiting:
-                job, _ = item
+                job = item[0]
                 if job.id == job_id:
                     self.waiting.remove(item)
                     job.state = "Cancelled"
@@ -75,24 +83,42 @@ class JobQueue:
         while True:
             with self.cv:
                 self._expire()
-                while not self.closed and (self.paused or self.checking or not self.waiting):
+                while not self.closed and (self.paused or self.checking or not self.waiting or self._blocked()):
                     delay = self.recent[-1].finished + self.ttl - monotonic() if self.recent else None
+                    if self.waiting and not self.paused and not self.checking:
+                        delay = 0.5 if delay is None else min(delay, 0.5)
                     self.cv.wait(delay)
                     self._expire()
                 if self.closed:
                     return
-                job, prompt = self.waiting.popleft()
+                job, prompt, limit = self.waiting.popleft()
                 self.active = job
                 job.state = "Running"
+            failed = "Failed"
             try:
-                result = self.run(prompt)
+                result = self.run(prompt) if limit is None else self.run(prompt, limit=limit)
+            except ThermalHold:
+                # A reading changed between admission and opening the socket.
+                # No inference has started, so return it to the front.
+                with self.cv:
+                    self.active = None
+                    if self.closed:
+                        job.future.set_result(None)
+                    else:
+                        job.state = "Waiting"
+                        self.waiting.appendleft((job, prompt, limit))
+                    self.cv.notify_all()
+                continue
+            except ThermalStop:
+                failed = "Interrupted"
+                result = None
             except Exception:
                 # Do not keep tracebacks or put private inputs in HTTP error messages.
                 result = None
             finally:
                 del prompt
             with self.cv:
-                job.state = "Complete" if result is not None else "Failed"
+                job.state = "Complete" if result is not None else failed
                 job.tokens = result["tokens"] if result is not None else 0
                 job.finished = monotonic()
                 self.recent.appendleft(job)
@@ -104,7 +130,7 @@ class JobQueue:
     def benchmark(self, callback):
         """Reserve the same execution slot without recording a replacement job."""
         with self.cv:
-            if self.closed or self.paused or self.checking or self.active or self.waiting:
+            if self.closed or self.paused or self.checking or self.active or self.waiting or self._blocked():
                 return False
             self.checking = True
 
@@ -122,8 +148,9 @@ class JobQueue:
     def status(self):
         with self.cv:
             self._expire()
-            jobs = ([self.active] if self.active else []) + [j for j, _ in self.waiting] + list(self.recent)
-            return dict(paused=self.paused, checking=self.checking, waiting=len(self.waiting),
+            jobs = ([self.active] if self.active else []) + [j for j, _, _ in self.waiting] + list(self.recent)
+            return dict(thermal=self.guard.status() if self.guard is not None else None,
+                        paused=self.paused, checking=self.checking, waiting=len(self.waiting),
                         capacity=self.capacity, active=self.active is not None,
                         jobs=[dict(id=j.id, state=j.state, tokens=j.tokens) for j in jobs])
 
@@ -143,7 +170,7 @@ class JobQueue:
     def close(self):
         with self.cv:
             self.closed = True
-            for job, _ in self.waiting:
+            for job, _, _ in self.waiting:
                 job.future.set_result(None)
             self.waiting.clear()
             self.recent.clear()

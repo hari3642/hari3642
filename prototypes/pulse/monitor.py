@@ -1,9 +1,10 @@
 import sqlite3
 from counter import totals
+from thermal import ThermalHold, ThermalStop, gpu
 from job_queue import JobQueue, QueueFull
 from pulse_job import api, generate
 from publish import SyncWorker
-import ctypes as c, csv, io, json, shutil, subprocess, time, threading, webbrowser, secrets
+import ctypes as c, csv, io, json, shutil, time, threading, webbrowser, secrets
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from collections import deque
@@ -35,14 +36,7 @@ def sample():
             cap,used,free=shutil.disk_usage(drive+':/')
             d[drive]=[round(free/2**30,1),round(cap/2**30,1)]
         except OSError:pass
-    try:
-        output=subprocess.check_output(['nvidia-smi','-i','0','--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,pstate,power.draw','--format=csv,noheader,nounits'],text=True,timeout=4,creationflags=0x08000000,stderr=subprocess.DEVNULL)
-        name,temp,gpu,used,cap,state,power=next(csv.reader(output.splitlines(),skipinitialspace=True))
-        d.update(name=name,state=state)
-        for field,val in zip(['temp','gpu','used','cap','watts'],[temp,gpu,used,cap,power]):
-            try:d[field]=float(val)
-            except ValueError:pass
-    except Exception:pass
+    d.update(gpu.stats())
     try:
         models=api('ps')['models']
         d['models']=[dict(name=x['name'],size=round(x['size']/2**30,2),pct=round(100*x['size_vram']/max(1,x['size'])),context=x.get('context_length')) for x in models]
@@ -62,9 +56,11 @@ def collect():
         time.sleep(max(1,5-time.monotonic()+start))
 def test():
     global bench
+    bench=dict(state='Running')
     try:
-        x=api('generate',dict(model='qwen2.5:3b',prompt='Explain how a database index works in simple language.',stream=False,options=dict(num_predict=120,temperature=0)))
+        x=api('generate',dict(model='qwen2.5:3b',prompt='Explain how a database index works in simple language.',options=dict(num_predict=120,temperature=0)))
         bench=dict(state='Complete',tokens=x['eval_count'],rate=round(x['eval_count']*1e9/x['eval_duration'],2),seconds=round(x['total_duration']/1e9,2),prompt=x.get('prompt_eval_count'),load=round(x.get('load_duration',0)/1e6),at=time.strftime('%H:%M:%S'))
+    except (ThermalHold,ThermalStop):bench=dict(state='Stopped by GPU temperature control.')
     except Exception:bench=dict(state='Failed. Check Ollama and qwen2.5:3b.')
 
 code=secrets.token_hex(10)
@@ -88,8 +84,8 @@ def account(d):
                 if k=='watts':gpu_energy+=wh;gpu_seconds+=dt
                 else:energy+=wh;seconds+=dt
     d.update(counts,system_wh_est=round(energy,4) if seconds else None,gpu_wh=round(gpu_energy,4) if gpu_seconds else None,covered_s=seconds,gpu_s=gpu_seconds,idle_w=idle_w,load_w=load_w)
-def task(prompt):
-    x=generate(prompt)
+def task(prompt, limit=512):
+    x=generate(prompt, limit=limit)
     sync.wake.set()
     a,b=x['prompt_eval_count'],x['eval_count']
     with lock:
@@ -99,7 +95,7 @@ def task(prompt):
         counts['output_tokens']+=b
         counts['saved_est']+=a+b
     return dict(answer=x['response'],tokens=a+b)
-jobs=JobQueue(task)
+jobs=JobQueue(task,guard=gpu)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -161,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:return self.send_error(400)
             with lock:idle_w,load_w=a,b
         elif self.path in ('/jobs','/ask'):
-            try:job=jobs.submit(data.get('prompt'))
+            try:job=jobs.submit(data.get('prompt'),data.get('limit'))
             except ValueError:return self.send_error(400)
             except QueueFull:return self.send_error(429)
             if self.path=='/jobs':return self.send(json.dumps({'id':job.id}),status=202)
@@ -185,6 +181,7 @@ if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     host='127.0.0.1:'+str(server.server_port)
 
+    gpu.start()
     threading.Thread(target=collect,daemon=True).start()
     import getpass,hashlib
     salt=secrets.token_bytes(16)
@@ -206,8 +203,3 @@ if __name__=='__main__':
     finally:
         jobs.close()
         server.server_close()
-
-
-
-
-

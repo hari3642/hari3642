@@ -10,7 +10,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
-from urllib.request import Request
+from http.client import HTTPConnection
+from thermal import ThermalGuard
 
 import pulse_job
 import publish
@@ -179,12 +180,15 @@ class SyncTests(unittest.TestCase):
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Local) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            def redirect_for_test(url, *args):
-                self.assertEqual(url, "http://127.0.0.1:11434/api/generate")
-                return Request(url.replace("11434", str(server.server_port)), *args)
+            def redirect_for_test(host, port, **kw):
+                self.assertEqual((host, port), ("127.0.0.1", 11434))
+                return HTTPConnection(host, server.server_port, **kw)
+            guard = ThermalGuard()
+            guard.observe({"temp": 55})
             enable_sync(True)
             try:
-                with patch("pulse_job.Request", side_effect=redirect_for_test):
+                with patch("pulse_job.HTTPConnection", side_effect=redirect_for_test), \
+                        patch("pulse_job.gpu", guard), patch.object(guard, "start"):
                     self.assertEqual(pulse_job.generate("PRIVATE_INPUT")["response"], "PRIVATE_OUTPUT")
             finally:
                 server.shutdown()

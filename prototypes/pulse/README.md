@@ -7,11 +7,11 @@ Pulse monitors local Ollama inference, a Windows PC and an NVIDIA GPU. The dashb
 | Local jobs completed | One successful **Run on Qwen** task or one successful `pulse_job.generate()` call. |
 | Estimated cloud tokens saved | Ollama's input and output token counts for those local replacement tasks. |
 
-Use these entry points for work that would otherwise go to the cloud. A cloud model may tokenize and respond differently, so this estimate cannot establish charges or quota changes. Benchmarks, failed jobs, direct Ollama requests and unrelated apps are excluded.
+Use these entry points for work that would otherwise go to the cloud. A cloud model may tokenize and respond differently, so this estimate cannot establish charges or quota changes. Benchmarks, failed or interrupted jobs, direct Ollama requests and unrelated apps are excluded.
 
 ## Connect the reporting PC
 
-Requirements are Windows x64, Python 3.12 with the py launcher, Ollama with `qwen2.5:3b` and an internet connection for GitHub. NVIDIA drivers enable GPU readings. No additional Python packages are required.
+Requirements are Windows x64, Python 3.12 with the py launcher, Ollama with `qwen2.5:3b` and an internet connection for GitHub. Running jobs requires a valid GPU temperature from `nvidia-smi` on NVIDIA GPU 0. No additional Python packages are required.
 
 1. Stop earlier Pulse instances. Open Ollama and make sure `ollama list` includes `qwen2.5:3b`.
 2. [Download the repository ZIP](https://github.com/hari3642/hari3642/archive/refs/heads/main.zip), extract it and open `hari3642-main\prototypes\pulse`. For an existing Git checkout, run `git pull --ff-only` and open `prototypes\pulse`.
@@ -23,11 +23,25 @@ After a restart launch **Start.cmd**. It remembers the publishing setting for th
 
 ## Use the private dashboard queue
 
-The dashboard starts even if GitHub sign-in fails. Submit jobs with **Run on Qwen**. One dashboard job runs at a time with space for eight waiting jobs. The GPU benchmark shares that slot. **Pause queue** lets an active task finish and holds the others. **Cancel** removes a waiting job without counting it. **Resume queue** starts the next job. Pausing does not stop the GitHub worker.
+The dashboard starts even if GitHub sign-in fails. Choose an output limit of 128, 256 or 512 tokens. Submit one prompt at a time with **Run on Qwen** or **Add to queue**. A shorter limit can reduce work for brief answers and may truncate a longer reply. One dashboard job runs at a time with space for eight waiting jobs. The GPU benchmark shares that slot. **Pause queue** lets an active task finish and holds the others. **Cancel** removes a waiting job without counting it. **Resume queue** starts the next job. Pausing does not stop the GitHub worker.
 
 The dashboard lists job numbers and states. Use **View** to retrieve a result. Pulse keeps up to ten recent results in process memory for 15 minutes. **Clear results** removes completed entries. Locking the dashboard leaves the queue running. Closing the server discards pending work and results. The cumulative numbers survive. Prompts and answers stay out of GitHub and the CSV.
 
-The temperature alert is visual. Check cooling before leaving sustained workloads unattended. Starting another server will create a separate queue. Keep just one running.
+## Automatic GPU cooldown
+
+For a single GPU on a laptop, keep one Pulse server and set `OLLAMA_NUM_PARALLEL=1`. [Ollama's parallel requests](https://docs.ollama.com/faq) need more memory. Monitoring and GitHub publishing run alongside inference. To upgrade, save results and finish or cancel waiting tasks before stopping the old server with Ctrl+C. Run `git pull --ff-only` from your checkout, then launch **Start.cmd** inside `prototypes\pulse`. Check the temperature status in **Local job queue**.
+
+Pulse checks GPU 0 about once per second, waits for a new reading after each request and applies these fixed rules to dashboard jobs and generation tests.
+
+| GPU reading | Behavior |
+| --- | --- |
+| 80°C or higher | Hold new starts. A running task can continue below 85°C. |
+| 85°C or higher, or a missing, invalid or stale reading | Hold new starts and try to interrupt the current request by disconnecting from Ollama. A reading older than five seconds is stale. |
+| At or below 70°C for 30 continuous seconds after a hold | Release the hold. A warmer sample resets the timer. An existing manual pause stays in effect. |
+
+An **Interrupted** job contributes nothing to either total. Pulse discards its partial answer. Resubmit it manually after checking the cooling. Waiting jobs keep their order. The **Display alert** field controls the visual warning only.
+
+These settings control when Pulse sends requests. They cannot guarantee a maximum temperature or stop other programs, and Ollama may take time to stop after disconnection. Pulse does not change hardware settings or fan speeds. If interruptions repeat, pause the queue and check the laptop's cooling before running more jobs.
 
 ## Connect a Python automation
 
@@ -40,7 +54,7 @@ result = generate("Summarize this project note in one sentence: The daily data i
 print(result["response"])
 ```
 
-This sends one non-streaming request to the local Qwen model and records it once. It returns the response as a dictionary. Calls from Python use Ollama directly and share the counters, bypassing the dashboard queue and its pause control. The console worker picks up these totals within a few seconds. For a server without the dashboard, run `py -3.12 publish.py --watch` after connecting, instead of running Start.cmd. Use a single worker on one reporting PC. Jobs recorded when the worker is stopped sync the next time it runs.
+The helper assembles the local Qwen stream into one dictionary and records a completed job once. Use `generate(prompt, limit=128)` for short replies. The temperature guard runs in the caller's process. `thermal.ThermalHold` means the request has yet to start. `thermal.ThermalStop` means the request was interrupted. Handle both in your script. Other processes share the counters but have independent queues and manual controls. Avoid overlapping scripts with dashboard jobs. Raw Ollama calls bypass Pulse. The console worker picks up these totals within a few seconds. For a server without the dashboard, run `py -3.12 publish.py --watch` after connecting, instead of running Start.cmd. Use a single worker on one reporting PC. Jobs recorded when the worker is stopped sync the next time it runs.
 
 ## Reliability and privacy
 
@@ -52,4 +66,4 @@ This sends one non-streaming request to the local Qwen model and records it once
 
 ## Tests
 
-Run `py -3.12 -m unittest discover -v` from this folder. Tests use temporary storage, simulated GitHub calls and a local HTTP fixture. They do not publish artificial counts.
+Run `py -3.12 -m unittest discover -v` from this folder. Tests use temporary storage, simulated GPU readings, simulated GitHub calls and a local HTTP fixture. They do not publish artificial counts.
