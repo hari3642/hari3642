@@ -8,7 +8,7 @@ I build data pipelines for insurance and analytics teams. Much of my work involv
 
 | Local jobs completed | Estimated cloud tokens saved |
 | ---: | ---: |
-| <!-- pulse-jobs -->1<!-- /pulse-jobs --> | <!-- pulse-count -->517<!-- /pulse-count --> |
+| <!-- pulse-jobs -->5<!-- /pulse-jobs --> | <!-- pulse-count -->1,190<!-- /pulse-count --> |
 
 I count each successful task I run through Pulse in place of a cloud request. The token estimate adds local input and output tokens. Pulse syncs both totals to GitHub after successful jobs when connected. It excludes benchmarks and failed requests.
 
