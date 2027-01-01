@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 from counter import acknowledge, enable_sync, state, totals
 
@@ -35,8 +36,27 @@ def updated(text, tokens, jobs):
     return result
 
 
+def find_gh():
+    """Locate the CLI even if Windows Terminal predates its installation."""
+    if sys.platform != "win32":
+        return "gh"
+    # Resolve afresh on each retry. The CLI can be installed while Pulse runs.
+    locations = (("ProgramW6432", "GitHub CLI"),
+                 ("ProgramFiles", "GitHub CLI"),
+                 ("ProgramFiles(x86)", "GitHub CLI"),
+                 ("LOCALAPPDATA", "Programs/GitHub CLI"),
+                 ("LOCALAPPDATA", "Microsoft/WinGet/Links"))
+    folders = [Path(os.environ[key]) / suffix for key, suffix in locations if os.environ.get(key)]
+    folders.extend(Path(item.strip('"')) for item in os.get_exec_path() if item)
+    for folder in folders:
+        exe = folder / "gh.exe"
+        if exe.is_absolute() and exe.is_file():
+            return str(exe)
+    raise FileNotFoundError("GitHub CLI unavailable")
+
+
 def gh(*args, body=None):
-    command = ["gh", "api", "--hostname", "github.com", *args]
+    command = [find_gh(), "api", "--hostname", "github.com", *args]
     result = subprocess.run(command, input=json.dumps(body).encode() if body else b"",
                             capture_output=True, timeout=30, check=True,
                             env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
@@ -99,7 +119,7 @@ def connect():
 
 def problem(error):
     if isinstance(error, FileNotFoundError):
-        return "GitHub CLI unavailable. Run Connect.cmd."
+        return "GitHub CLI unavailable. Run LinkGitHub.cmd in the Pulse folder."
     if isinstance(error, subprocess.CalledProcessError):
         info = (error.stderr or b"").lower()
         if b"409" in info:
@@ -129,7 +149,7 @@ class SyncWorker:
         try:
             status = state()
             if not status.enabled:
-                self.message = "Off · run Connect.cmd to enable"
+                self.message = "Off · run LinkGitHub.cmd to enable"
                 self.deadline = self.failures = 0
                 return
             if status.local == status.published:

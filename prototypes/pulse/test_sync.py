@@ -9,6 +9,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 from http.client import HTTPConnection
 from thermal import ThermalGuard
@@ -40,6 +41,78 @@ class FakeGitHub:
         self.readme = base64.b64decode(body["content"]).decode()
         self.version += 1
         return {"commit": {"sha": str(self.version)}}
+
+
+@unittest.skipUnless(sys.platform == "win32", "GitHub CLI paths on Windows")
+class WindowsCliTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "Local").mkdir()
+        env = patch.dict(os.environ, {
+            "LOCALAPPDATA": str(self.root / "Local"),
+            "ProgramFiles": str(self.root / "Program Files"),
+            "ProgramW6432": "", "ProgramFiles(x86)": "", "PATH": ""
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_start_without_setup_path(self):
+        binary = self.root / "Program Files" / "GitHub CLI" / "gh.exe"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        result = subprocess.CompletedProcess([], 0, stdout=b'{"login":"test"}')
+        with patch("publish.subprocess.run", return_value=result) as run:
+            self.assertEqual(publish.gh("user"), {"login": "test"})
+        self.assertEqual(run.call_args.args[0], [str(binary), "api", "--hostname", "github.com", "user"])
+
+    def test_user_install_winget_and_custom_path(self):
+        for suffix in ("Programs/GitHub CLI", "Microsoft/WinGet/Links", "Custom tools"):
+            with self.subTest(suffix=suffix):
+                binary = self.root / "Local" / suffix / "gh.exe"
+                binary.parent.mkdir(parents=True)
+                binary.touch()
+                if suffix == "Custom tools":
+                    os.environ["PATH"] = "." + os.pathsep + f'"{binary.parent}"'
+                self.assertEqual(publish.find_gh(), str(binary))
+                binary.unlink()
+
+    def test_retry_after_late_install_and_external_catch_up(self):
+        remote = FakeGitHub()
+        enable_sync(True)
+        record_job(8, 9)
+        worker = publish.SyncWorker()
+        with patch("publish.subprocess.run") as run:
+            worker.tick()
+            run.assert_not_called()
+        self.assertIn("LinkGitHub.cmd", worker.message)
+        self.assertEqual(state().published, (0, 0))
+        self.assertEqual(totals(), (17, 1))
+
+        # The server stays open and inherits no new PATH after installation.
+        binary = self.root / "Local" / "Programs" / "GitHub CLI" / "gh.exe"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        remote.readme = publish.updated(remote.readme, 17, 1)
+
+        def respond(command, **kwargs):
+            self.assertEqual(command[:4], [str(binary), "api", "--hostname", "github.com"])
+            body = json.loads(kwargs["input"]) if kwargs["input"] else None
+            reply = remote(*command[4:], body=body)
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(reply).encode())
+
+        with patch("publish.subprocess.run", side_effect=respond):
+            worker.deadline = 0
+            worker.tick()
+            self.assertEqual(state().published, (17, 1))
+            self.assertEqual(remote.writes, [])
+            record_job(4, 6)
+            worker.deadline = 0
+            worker.tick()
+            self.assertEqual(state().published, (27, 2))
+            self.assertEqual(len(remote.writes), 1)
+            self.assertIn("Up to date", worker.message)
 
 
 class SyncTests(unittest.TestCase):

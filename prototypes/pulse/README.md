@@ -21,6 +21,14 @@ Requirements are Windows x64, Python 3.12 with the py launcher, Ollama with `qwe
 
 After a restart launch **Start.cmd**. It remembers the publishing setting for this Windows user. Locking or closing the browser leaves the console worker running. Ctrl+C stops the process. **Disconnect.cmd** pauses future automatic writes. It leaves local counts and previously published totals intact. An already submitted write can still finish. Reconnecting catches up all accumulated counts, including jobs run while paused. **Publish.cmd** remains available for one manual update.
 
+### If the dashboard says GitHub CLI unavailable
+
+The private queue and counters keep working while publishing is pending. Pulse checks standard Windows GitHub CLI installation folders and the process search path on each retry. A normal restart with **Start.cmd** can pick up a CLI installed during the previous setup.
+
+1. If upgrading, save any results, finish or cancel waiting jobs and stop the server with Ctrl+C. Run `git pull --ff-only` from your checkout and start **Start.cmd** again.
+2. If the warning persists, leave that one server open. Run **LinkGitHub.cmd** from the same Pulse folder in a second window. It checks installation and sign-in without starting a second dashboard.
+3. Look for **GitHub · Up to date** and compare the public count to **All tracked jobs on this PC**. A retry can take up to the interval shown on the dashboard. Pulse acknowledges matching totals without creating another commit. You do not need to rerun completed tasks.
+
 ## Use the private dashboard queue
 
 The dashboard starts even if GitHub sign-in fails. Choose an output limit of 128, 256 or 512 tokens. Submit one prompt at a time with **Run on Qwen** or **Add to queue**. A shorter limit can reduce work for brief answers and may truncate a longer reply. One dashboard job runs at a time with space for eight waiting jobs. The GPU benchmark shares that slot. **Pause queue** lets an active task finish and holds the others. **Cancel** removes a waiting job without counting it. **Resume queue** starts the next job. Pausing does not stop the GitHub worker.

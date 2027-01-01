@@ -169,6 +169,7 @@ class ThermalTests(unittest.TestCase):
                     return
                 self.send_response(200)
                 self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.chunk(b'{"response":"first","done":false}\n')
                 if len(received) == 1:
