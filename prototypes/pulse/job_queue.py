@@ -22,7 +22,8 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, run, capacity=8, keep=10, ttl=900, guard=None):
+    def __init__(self, run, capacity=8, keep=10, ttl=900, guard=None, available=None):
+        self.available = available
         self.guard = guard
         self.run = run
         self.capacity = capacity
@@ -47,7 +48,8 @@ class JobQueue:
             self.recent.pop()
 
     def _blocked(self):
-        return self.guard is not None and not self.guard.ready()
+        return ((self.available is not None and not self.available()) or
+                (self.guard is not None and not self.guard.ready()))
 
     def submit(self, prompt, limit=None):
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 512):
@@ -166,6 +168,13 @@ class JobQueue:
         with self.cv:
             self.recent.clear()
             self.cv.notify_all()
+
+    def stop_if_idle(self):
+        with self.cv:
+            if self.active or self.waiting or self.checking:
+                return False
+            self.close()
+            return True
 
     def close(self):
         with self.cv:

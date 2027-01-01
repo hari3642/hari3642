@@ -18,13 +18,26 @@
 #guardPanel strong{letter-spacing:0}
 #guardPanel[data-hold=true] strong{color:#ffc481}
 #limitOut{font-size:13px}
+#services{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 18px;margin:16px 0;background:#0e1d29;flex-wrap:wrap}
+#services div{flex:1 1 260px;display:grid;gap:5px}
+#services small{font-weight:600;letter-spacing:.03em}
+#services span{color:#69e5cf;font-size:14px}
+#services span[data-pending=true]{color:#ffbe75}
+#reconnect,#stop{background:transparent;border-color:#365064;color:#cbe4eb;font-size:13px}
+#stop{color:#ffcdab}
+#closed{max-width:660px}
+footer p{margin:14px 0}
 </style>
-<main id=gate><strong>∿ PULSE / PRIVATE</strong><h1>Unlock your dashboard</h1><p>Enter the passphrase you set in the console. Access expires after 15 minutes.</p><input style="width:260px" type=password autocomplete=off id=pass> <button id=unlock>Unlock</button><p id=msg></p></main><main id=panel hidden><header><strong>∿ PULSE</strong><small id=status>Connecting…</small><button id=csv>Export CSV ↓</button><button id=logout>Lock</button></header>
+<main id=gate><strong>∿ PULSE / PRIVATE</strong><h1>Unlock your dashboard</h1><p>Enter your Pulse passphrase. Access expires after 15 minutes.</p><input style="width:260px" type=password autocomplete=off id=pass> <button id=unlock>Unlock</button><p id=msg></p></main><main id=panel hidden><header><strong>∿ PULSE</strong><small id=status>Connecting…</small><button id=csv>Export CSV ↓</button><button id=logout>Lock</button></header>
 <h1>Local AI monitor</h1><div class=row><p id=machine></p><label>Display alert <input type=number min=40 max=100 value=80 id=limit> °C</label></div><p id=notice></p>
+<section id=services aria-label="Connections">
+<div><small>Ollama</small><span id=localLabel role=status>Checking local model…</span></div>
+<div><small>GitHub</small><span id=syncLabel role=status>Checking sync…</span></div>
+<button id=reconnect>Reconnect</button></section>
 <div class=grid><section id=a></section><section id=b></section><section id=c></section><section id=d></section>
 <section class=full><h2>Dashboard session · since launch</h2>
 <div style="overflow:auto"><table style="width:100%;text-align:left;white-space:nowrap;border-spacing:12px"><tr><th>Local jobs</th><th>Input</th><th>Output</th><th style="color:#6ce5cb">Tokens saved (est.)</th><th>Laptop W (est.)</th><th>Laptop Wh (est.)</th><th>GPU Wh</th></tr><tr id=stats></tr></table></div>
-<div class=row><p id=lifetime></p><small id=syncLabel role=status style="color:#69e5cf"></small></div><p id=coverage></p><p>Est. saved = input + output for tracked replacement jobs. Qwen counts differ from cloud billing. Other apps and benchmarks excluded.</p>
+<div class=row><p id=lifetime></p></div><p id=coverage></p><p>Est. saved = input + output for tracked replacement jobs. Qwen counts differ from cloud billing. Other apps and benchmarks excluded.</p>
 <details><summary>Calibrate laptop power</summary><p>Illustrative defaults only. Enter wall-meter readings for your laptop. Estimates interpolate using the higher CPU or GPU utilization. Changes apply to future samples. GPU energy overlaps laptop energy.</p>
 <label>Idle W <input id=idle type=number value=25></label> <label>Full load W <input id=load type=number value=90></label> <button id=apply>Apply</button> <small id=feedback></small></details></section>
 <section class=full id=work>
@@ -43,7 +56,9 @@
 <section class=half><h2>Ollama · loaded models</h2><div id=models></div></section>
 <section class=half><div class=row><h2>Generation test</h2><button id=run>Run test</button></div><div id=result></div><p>Qwen 2.5 3B · up to 120 output tokens</p></section>
 <section class=full><h2>Windows resources</h2><div id=storage></div></section></div>
-<footer>Private dashboard · GitHub sync shares cumulative job and token counts · Samples every ~5 seconds · Last 720 readings kept in memory. Export before stopping. The display alert is separate from the fixed automatic temperature controls. Pulse can interrupt its own requests only. A dash means no reading. GPU allocation describes where the model is stored. Utilization measures current activity.</footer></main>
+<footer>Private dashboard · GitHub sync shares cumulative job and token counts · Samples every ~5 seconds · Last 720 readings kept in memory. Export before stopping. The display alert is separate from the fixed automatic temperature controls. Pulse can interrupt its own requests only. A dash means no reading. GPU allocation describes where the model is stored. Utilization measures current activity.<p>Closing this tab keeps Pulse running. Stop it here before installing updates. Save any results first.</p>
+<button id=stop>Stop Pulse</button> <span id=stopInfo role=status></span></footer></main>
+<main id=closed hidden><strong>∿ PULSE</strong><h1>Pulse stopped</h1><p>You can close this tab. Use Open Pulse on the desktop or Start.cmd to run the dashboard again.</p></main>
 <script>
 const $=id=>document.getElementById(id), fmt=(v,u='')=>v==null?'—':v+u
 let rows=[],test={}
@@ -71,7 +86,10 @@ $('stats').innerHTML=[totals.requests,totals.input_tokens,totals.output_tokens,t
 $('coverage').textContent='Estimated laptop energy over '+s.covered_s+' s · '+s.idle_w+'–'+s.load_w+' W assumptions · GPU sensor coverage '+s.gpu_s+' s. Missing intervals excluded.'
 if(!$('idle').dataset.init){$('idle').value=s.idle_w;$('load').value=s.load_w;$('idle').dataset.init='1'}
 $("lifetime").textContent="All tracked jobs on this PC · "+totals.lifetime_jobs.toLocaleString()+" local jobs completed · "+totals.lifetime.toLocaleString()+" estimated cloud tokens saved."
-$('syncLabel').textContent='GitHub · '+totals.github
+$('syncLabel').textContent=totals.github
+$('syncLabel').dataset.pending=String(!totals.github?.startsWith('Up to date'))
+$('localLabel').textContent=totals.ollama?.message||'Checking Ollama'
+$('localLabel').dataset.pending=String(!totals.ollama?.ready)
 const temp=queue.thermal ? queue.thermal.temp : s.temp
 let hot=temp!=null&&temp>=+$('limit').value
 $('notice').textContent=hot?'Display alert reached. Check cooling before adding more work.':temp==null?'GPU telemetry unavailable. Check nvidia-smi.':''
@@ -80,7 +98,7 @@ card('b','GPU utilization',fmt(s.gpu,'%'),'Current workload')
 card('c','Video memory',s.cap&&s.used!=null?Math.round(100*s.used/s.cap)+'%':'—',fmt(s.used)+' / '+fmt(s.cap)+' MiB')
 card('d','CPU utilization',fmt(s.cpu,'%'),'All logical processors')
 $('models').textContent=s.models?.length?s.models.map(x=>x.name+' · '+x.size+' GiB · '+x.pct+'% GPU · '+fmt(x.context)+' context tokens').join(' | '):s.models?'Online · no model loaded':'API unavailable · open Ollama'
-$('run').disabled=hot||queue.thermal?.mode!=='ready'||!s.models||queue.checking||queue.paused||queue.active||queue.waiting>0
+$('run').disabled=hot||totals.ollama?.ready===false||queue.thermal?.mode!=='ready'||!s.models||queue.checking||queue.paused||queue.active||queue.waiting>0
 $('result').textContent=test.rate!=null?test.rate+' tokens/s · '+test.tokens+' generated · '+fmt(test.prompt)+' prompt tokens · '+test.seconds+' s total · '+test.load+' ms load · '+test.at:test.state||'Run a local prompt to measure speed.'
 $('storage').innerHTML=''
 for(let [name,free,total] of [['RAM',s.capacity-s.ram,s.capacity],...['C','D'].map(k=>[k+' drive',...(s[k]||[])])]){
@@ -123,14 +141,16 @@ function renderJobs(){
  if(!q.jobs)return
  const g=q.thermal
  const blocked=g?.mode!=='ready'
- const phase=g?.mode==='sensor'?'Waiting for GPU sensor':g?.mode==='cooling'?'Cooling':g?.mode==='checking'?'Checking temperature':'Ready'
+ const phase=totals.ollama?.ready===false?'Waiting for Qwen':g?.mode==='sensor'?'Waiting for GPU sensor':g?.mode==='cooling'?'Cooling':g?.mode==='checking'?'Checking temperature':'Ready'
  const state=q.paused?(q.active?'Pausing after current job':'Paused manually'):q.checking?'Benchmark running':q.active?'Running':phase
  $('guardPanel').dataset.hold=String(blocked)
  const title=g?.mode==='cooling'?(g.timing?'Cooling · '+g.remaining+' s left':'Cooling · next job held'):g?.mode==='sensor'?'No fresh GPU reading · jobs on hold':g?.mode==='checking'?'Waiting for a fresh GPU reading':'Automatic cooldown enabled'
  $('guardState').textContent=title
  let hint=g?.mode==='sensor'?'Check NVIDIA telemetry with nvidia-smi. ':g?.mode==='cooling'?(q.paused?'Manual pause will stay on. ':'Waiting jobs resume after cooling. '):''
  $('guardInfo').textContent=hint+(g?'Hold new jobs at '+g.hold+'°C · Resume at '+g.release+'°C or cooler for '+g.seconds+' s · Try to stop the active job at '+g.stop+'°C':'Checking GPU 0')
- $('ask').textContent=blocked||q.active||q.waiting||q.paused||q.checking?'Add to queue':'Run on Qwen'
+ $('stop').disabled=Boolean(q.active||q.waiting||q.checking)
+ $('stopInfo').textContent=$('stop').disabled?'Finish or cancel queued jobs first.':''
+ $('ask').textContent=totals.ollama?.ready===false||blocked||q.active||q.waiting||q.paused||q.checking?'Add to queue':'Run on Qwen'
  $('worker').textContent=state+' · '+q.waiting+' / '+q.capacity+' waiting'
  $('pause').textContent=q.paused?'Resume queue':'Pause queue'
  $('ask').disabled=busy||q.waiting>=q.capacity
@@ -184,9 +204,23 @@ async function refresh(){
  const n=++requestNum
  try{
   let data=await(await call('/data')).json()
-  if(n<applied)return
+  if(!token||n<applied)return
   applied=n;[rows,test,totals,queue]=data;renderJobs();render()
  }catch{$('status').textContent='Disconnected · readings frozen';$('run').disabled=true;$('ask').disabled=true}
+}
+$('reconnect').onclick=async()=>{
+ const button=$('reconnect')
+ button.disabled=true;button.textContent='Checking…'
+ try{await call('/reconnect',{})}
+ catch{$('localLabel').textContent='Pulse unavailable. Reopen the dashboard.'}
+ finally{setTimeout(()=>{button.disabled=false;button.textContent='Reconnect';refresh()},3000)}
+}
+$('stop').onclick=async()=>{
+ if(!confirm('Stop Pulse and clear session results? Cumulative counts and startup preferences will stay saved.'))return
+ try{
+  await call('/stop',{})
+  token='';clearTimeout(timer);$('pass').value='';$('panel').remove();$('gate').remove();$('closed').hidden=false
+ }catch{$('stopInfo').textContent='Unable to stop. Check for active or waiting jobs.'}
 }
 $('run').onclick=()=>{ $('run').disabled=true;action('/test',{}) }
 $('limit').onchange=render;$('span').onchange=draw;window.onresize=draw;setInterval(()=>{if(!busy && (queue.active||queue.checking||queue.waiting||follow!==null))refresh()},1600);setInterval(refresh,5000)

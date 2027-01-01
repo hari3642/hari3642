@@ -6,7 +6,7 @@ echo Commit times and changes to these totals will be public. No prompts are pub
 py -3.12 --version
 if errorlevel 1 goto fail
 set "PATH=%PATH%;%ProgramFiles%\GitHub CLI;%LOCALAPPDATA%\Programs\GitHub CLI"
-if /I not "%~1"=="--link-only" echo Starting the private dashboard in a separate window. Set the passphrase there.
+if /I not "%~1"=="--link-only" echo Opening Pulse. Use your saved passphrase or set a temporary one if prompted.
 if /I not "%~1"=="--link-only" start "Pulse local server" "%ComSpec%" /d /c Start.cmd
 echo This window handles GitHub only. The local server can run without it.
 where gh.exe >nul 2>nul

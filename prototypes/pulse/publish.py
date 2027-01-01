@@ -59,6 +59,7 @@ def gh(*args, body=None):
     command = [find_gh(), "api", "--hostname", "github.com", *args]
     result = subprocess.run(command, input=json.dumps(body).encode() if body else b"",
                             capture_output=True, timeout=30, check=True,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                             env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
     return json.loads(result.stdout)
 
@@ -66,6 +67,12 @@ def gh(*args, body=None):
 def check_owner():
     if gh("user")["login"].lower() != repo.split("/")[0]:
         raise ValueError("Select the hari3642 account with gh auth switch before connecting.")
+
+
+def check_access():
+    check_owner()
+    if not gh("repos/" + repo).get("permissions", {}).get("push"):
+        raise ValueError("Check GitHub write access using LinkGitHub.cmd.")
 
 
 def publish(automatic=False):
@@ -103,9 +110,7 @@ def connect():
     if "qwen2.5:3b" not in installed:
         raise ValueError("Run ollama pull qwen2.5:3b first.")
     print("Local Ollama is ready. Found qwen2.5:3b.")
-    check_owner()
-    if not gh("repos/" + repo).get("permissions", {}).get("push"):
-        raise ValueError("GitHub did not report write access to the profile repository.")
+    check_access()
     file = gh(path + "?ref=main")
     local = totals()
     try:
@@ -127,7 +132,7 @@ def problem(error):
         if b"429" in info or b"rate limit" in info:
             return "GitHub rate limit reached."
         if b"401" in info or b"403" in info:
-            return "Check GitHub login and write access."
+            return "Check GitHub login and write access with LinkGitHub.cmd."
     if type(error) is ValueError:
         return str(error)
     return "Check GitHub CLI, network and local database."
@@ -141,18 +146,34 @@ class SyncWorker:
 
     def __init__(self):
         self.wake = threading.Event()
+        self.recheck = threading.Event()
+        self.verify = False
         self.message = "Checking local sync settings"
         self.deadline = 0
         self.failures = 0
 
+    def reconnect(self):
+        self.recheck.set()
+        self.wake.set()
+
     def tick(self):
         try:
+            if self.recheck.is_set():
+                self.recheck.clear()
+                self.verify = True
+                self.deadline = 0
             status = state()
             if not status.enabled:
                 self.message = "Off · run LinkGitHub.cmd to enable"
                 self.deadline = self.failures = 0
                 return
             if status.local == status.published:
+                if self.verify:
+                    if time.monotonic() < self.deadline:
+                        return
+                    self.message = "Checking GitHub access"
+                    check_access()
+                    self.verify = False
                 self.message = f"Up to date · {status.published.jobs:,} jobs on GitHub"
                 self.failures = 0
                 return
@@ -162,6 +183,7 @@ class SyncWorker:
                 return
             self.message = "Updating profile"
             publish(automatic=True)
+            self.verify = False
             self.failures = 0
             self.deadline = time.monotonic() + 2
             latest = state()
@@ -178,6 +200,7 @@ class SyncWorker:
             self.message = f"Pending · {problem(error)} Retry in up to {delay} s."
 
     def run(self):
+        self.verify = True
         while True:
             self.wake.clear()
             self.tick()

@@ -1,9 +1,12 @@
 import sqlite3
+import socket
 from counter import totals
 from thermal import ThermalHold, ThermalStop, gpu
 from job_queue import JobQueue, QueueFull
 from pulse_job import api, generate
 from publish import SyncWorker
+from launcher import matches
+from services import LocalService
 import ctypes as c, csv, io, json, shutil, time, threading, webbrowser, secrets
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -12,6 +15,7 @@ home=Path(__file__).parent
 history=deque(maxlen=720)
 lock=threading.Lock()
 sync=SyncWorker()
+ollama=LocalService()
 bench={}
 kernel=c.WinDLL("kernel32")
 kernel.GetTickCount64.restype=c.c_ulonglong
@@ -63,7 +67,8 @@ def test():
     except (ThermalHold,ThermalStop):bench=dict(state='Stopped by GPU temperature control.')
     except Exception:bench=dict(state='Failed. Check Ollama and qwen2.5:3b.')
 
-code=secrets.token_hex(10)
+key=None
+login_lock=threading.Lock()
 session=''
 expires=0
 initial=totals()
@@ -95,19 +100,21 @@ def task(prompt, limit=512):
         counts['output_tokens']+=b
         counts['saved_est']+=a+b
     return dict(answer=x['response'],tokens=a+b)
-jobs=JobQueue(task,guard=gpu)
+jobs=JobQueue(task,guard=gpu,available=ollama.ready)
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,data,kind='application/json',status=200):
+        payload=data.encode()
         self.send_response(status)
         self.send_header('Content-Type',kind+'; charset=utf-8')
+        self.send_header('Content-Length',str(len(payload)))
         self.send_header('Cache-Control','no-store')
         self.send_header('X-Frame-Options','DENY')
         self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.end_headers()
-        self.wfile.write(data.encode())
+        self.wfile.write(payload)
     def valid(self):
         return self.headers.get('Host')==host and self.headers.get('Origin','http://'+host)=='http://'+host
     def auth(self):
@@ -118,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth():return self.send_error(401)
         with lock:
             rows=list(history)
-            visible=dict(counts, github=sync.message)
+            visible=dict(counts, github=sync.message, ollama=ollama.status)
         if self.path=='/data':return self.send(json.dumps([rows,bench,visible,jobs.status()]))
         if self.path.startswith('/jobs/'):
             value=self.path[6:]
@@ -143,13 +150,27 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):raise ValueError()
         except Exception:return self.send_error(400)
         if self.path=='/login':
-            if not secrets.compare_digest(digest(str(data.get('code',''))),code):return self.send_error(401)
+            with login_lock:
+                if not key or not matches(key,data.get('code')):return self.send_error(401)
             with lock:
                 session=secrets.token_hex(32)
                 expires=time.monotonic()+900
                 return self.send(json.dumps(session))
         if not self.auth():return self.send_error(401)
         if self.path=='/logout':session='';expires=0
+        elif self.path=='/reconnect':
+            ollama.wake.set()
+            sync.reconnect()
+        elif self.path=='/stop':
+            if not jobs.stop_if_idle():return self.send_error(409)
+            session='';expires=0
+            try:
+                self.send('{}')
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+            except OSError:pass
+            finally:self.server.shutdown()
+            return
         elif self.path=='/settings':
             try:
                 a,b=float(data['idle']),float(data['load'])
@@ -177,29 +198,34 @@ class Handler(BaseHTTPRequestHandler):
             if not jobs.benchmark(test):return self.send_error(409)
         else:return self.send_error(404)
         self.send('{}')
-if __name__=='__main__':
-    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-    host='127.0.0.1:'+str(server.server_port)
 
-    gpu.start()
-    threading.Thread(target=collect,daemon=True).start()
-    import getpass,hashlib
-    salt=secrets.token_bytes(16)
-    def digest(value):
-        return hashlib.pbkdf2_hmac('sha256',value.encode(),salt,600000)
-    while True:
-        phrase=getpass.getpass('Set a private passphrase for this run (12+ characters): ')
-        if len(phrase.strip())>=12 and phrase==getpass.getpass('Repeat passphrase: '):break
-        print('Too short or mismatch. Try again.')
-    code=digest(phrase)
-    del phrase
-    jobs.start()
-    threading.Thread(target=sync.run, daemon=True).start()
 
-    print("Open http://"+host+"   |   Ctrl+C to stop")
-    webbrowser.open('http://'+host)
-    try:server.serve_forever()
-    except KeyboardInterrupt:pass
-    finally:
-        jobs.close()
-        server.server_close()
+def serve(instance, login_key):
+    global host, key
+    key = login_key
+
+    class Dashboard(ThreadingHTTPServer):
+        def service_actions(self):
+            if instance.requested():
+                webbrowser.open('http://' + host)
+
+    with Dashboard(('127.0.0.1', 0), Handler) as server:
+        host = '127.0.0.1:' + str(server.server_port)
+        gpu.start()
+        jobs.start()
+        for run in (collect, ollama.run, sync.run):
+            threading.Thread(target=run, daemon=True).start()
+        print("Open http://" + host + "   |   Ctrl+C to stop")
+        instance.reopen()
+        try:
+            server.serve_forever()
+        finally:
+            jobs.close()
+
+
+if __name__ == '__main__':
+    from launcher import open_dashboard
+    try:
+        open_dashboard(False)
+    except KeyboardInterrupt:
+        pass
