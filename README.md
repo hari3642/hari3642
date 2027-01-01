@@ -4,6 +4,12 @@
 
 I build data pipelines for insurance and analytics teams. Much of my work involves keeping reports accurate when policies change, claims are revised, or source systems move to a new platform.
 
+## [Pulse · Local AI dashboard](https://github.com/hari3642/hari3642/tree/main/prototypes/pulse)
+
+**Estimated cloud tokens saved**  ·  **<!-- pulse-count -->0<!-- /pulse-count -->**
+
+I run selected tasks locally with Ollama. This counter adds the input and output tokens for jobs I choose to run locally in place of a cloud request. I publish the cumulative estimate manually. Benchmarks are excluded.
+
 ## Forward Deployed Engineering Portfolio
 
 I am building reusable engineering foundations and turning them into independently runnable, customer-specific software.

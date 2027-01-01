@@ -1,0 +1,85 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Pulse • Local AI</title>
+<style>
+*{box-sizing:border-box}body{background:#09121b;color:#eef6fa;font:15px system-ui;margin:0}main{max-width:1150px;margin:auto;padding:32px 4%}header,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}header{border-bottom:1px solid #293747;padding-bottom:20px}strong{letter-spacing:3px;color:#69e5cf}h1{font-size:30px;margin:26px 0 6px}h2{font-size:16px;margin:0 0 14px}small,p,label,footer{color:#a1b5c7;font-size:13px}p{margin:6px 0;line-height:1.7}section{background:#111f2d;border:1px solid #253849;border-radius:15px;padding:19px;min-width:0;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:20px 0}.half{grid-column:span 2}.full{grid-column:1/-1}b{display:block;font-size:30px;margin:9px 0;font-variant-numeric:tabular-nums}button,a,select,input{background:#192d40;color:white;border:1px solid #365064;padding:9px;border-radius:8px;text-decoration:none;font:inherit}button,a,select{cursor:pointer}button{background:#6ce5cb;color:#09231f;font-weight:650}button:disabled{opacity:.55}input{width:70px}canvas{width:100%;height:175px;display:block}progress{width:100%;accent-color:#62ddc4;height:10px}#notice{color:#ffbe75}footer{line-height:1.7}@media(max-width:740px){.grid{grid-template-columns:repeat(2,1fr)}.half{grid-column:span 2}section{padding:13px}b{font-size:23px}}
+</style>
+<main id=gate><strong>∿ PULSE / PRIVATE</strong><h1>Unlock your dashboard</h1><p>Enter the passphrase you set in the console. Access expires after 15 minutes.</p><input style="width:260px" type=password autocomplete=off id=pass> <button id=unlock>Unlock</button><p id=msg></p></main><main id=panel hidden><header><strong>∿ PULSE</strong><small id=status>Connecting…</small><button id=csv>Export CSV ↓</button><button id=logout>Lock</button></header>
+<h1>Local AI monitor</h1><div class=row><p id=machine></p><label>Temperature alert <input type=number min=40 max=100 value=80 id=limit> °C</label></div><p id=notice></p>
+<div class=grid><section id=a></section><section id=b></section><section id=c></section><section id=d></section>
+<section class=full><h2>Session totals · since launch</h2>
+<div style="overflow:auto"><table style="width:100%;text-align:left;white-space:nowrap;border-spacing:12px"><tr><th>Local jobs</th><th>Input</th><th>Output</th><th style="color:#6ce5cb">Tokens saved (est.)</th><th>Laptop W (est.)</th><th>Laptop Wh (est.)</th><th>GPU Wh</th></tr><tr id=stats></tr></table></div>
+<p id=lifetime></p><p id=coverage></p><p>Est. saved = input + output for replacement jobs below. Qwen counts differ from cloud billing. Other apps and benchmarks excluded.</p>
+<details><summary>Calibrate laptop power</summary><p>Illustrative defaults only. Enter wall-meter readings for your laptop. Estimates interpolate using the higher CPU or GPU utilization. Changes apply to future samples. GPU energy overlaps laptop energy.</p>
+<label>Idle W <input id=idle type=number value=25></label> <label>Full load W <input id=load type=number value=90></label> <button id=apply>Apply</button> <small id=feedback></small></details></section>
+<section class=full><h2>Run locally instead of using cloud AI</h2><textarea autocomplete=off maxlength=5000 id=question style="background:#09121b;color:white;width:100%;padding:12px;border:1px solid #365064;border-radius:8px" rows=3 placeholder="Enter one task you would otherwise send to the cloud"></textarea><p><button id=ask>Run on Qwen</button>　Up to 512 output tokens · answers stay in this tab</p><p id=answer style="white-space:pre-wrap"></p></section>
+<section class=full><div class=row><h2>GPU history</h2><select id=span><option value=300>5 minutes</option><option value=900>15 minutes</option><option value=3600>1 hour</option></select></div>
+<p><span style="color:#ffbb78">● Temperature °C</span>　<span style="color:#66e5cd">● Utilization %</span>　<span id=peak></span></p><canvas id=plot></canvas></section>
+<section class=half><h2>Ollama · loaded models</h2><div id=models></div></section>
+<section class=half><div class=row><h2>Generation test</h2><button id=run>Run test</button></div><div id=result></div><p>Qwen 2.5 3B · up to 120 output tokens</p></section>
+<section class=full><h2>Windows resources</h2><div id=storage></div></section></div>
+<footer>Local only · Samples every ~5 seconds · Last 720 readings kept in memory. Export before stopping. The alert is a visual reminder only. A dash means no reading. GPU allocation describes where the model is stored. Utilization measures current activity.</footer></main>
+<script>
+const $=id=>document.getElementById(id), fmt=(v,u='')=>v==null?'—':v+u
+let rows=[],test={}
+function card(id,title,value,sub){$(id).innerHTML='<small>'+title+'</small><b>'+value+'</b><small>'+sub+'</small>'}
+function draw(){
+let s=rows.at(-1);if(!s)return
+let span=+$('span').value, r=rows.filter(x=>s.t-x.t<=span),temps=r.map(x=>x.temp).filter(Number.isFinite)
+$('peak').textContent=temps.length?'Peak '+Math.max(...temps)+' °C':''
+let el=$('plot'),w=el.clientWidth,h=175,g=el.getContext('2d')
+el.width=w*2;el.height=h*2;g.scale(2,2);g.font='11px system-ui';g.fillStyle='#9fb6c9'
+for(let v=0;v<=100;v+=25){let y=144-v*1.32;g.fillText(v,0,y+3);g.fillStyle='#27394a';g.fillRect(30,y,w-32,1);g.fillStyle='#9fb6c9'}
+g.fillText('−'+span/60+' min',30,168);g.fillText('Now',w-28,168)
+for(let [k,color] of [['temp','#ffbb78'],['gpu','#66e5cd']]){
+g.strokeStyle=color;g.lineWidth=2;g.beginPath();let last=0
+for(let z of r){if(z[k]==null){last=0;continue}
+let x=30+(w-33)*(1-(s.t-z.t)/span),y=144-z[k]*1.32
+if(z.t-last>12){g.moveTo(x-1,y)}g.lineTo(x,y);last=z.t}
+g.stroke()}
+}
+function render(){
+let s=rows.at(-1);if(!s)return
+$('status').textContent='Last sample · '+new Date(s.t*1000).toLocaleTimeString()
+$('machine').textContent=(s.name||'NVIDIA GPU unavailable')+'   /   '+fmt(s.state)+'   /   '+fmt(s.watts,' W')+'   /   Windows uptime '+Math.floor(s.uptime/60)+'h '+s.uptime%60+'m'
+$('stats').innerHTML=[totals.requests,totals.input_tokens,totals.output_tokens,totals.saved_est,s.system_w_est,s.system_wh_est,s.gpu_wh].map(x=>'<td>'+fmt(x)+'</td>').join('')
+$('coverage').textContent='Estimated laptop energy over '+s.covered_s+' s · '+s.idle_w+'–'+s.load_w+' W assumptions · GPU sensor coverage '+s.gpu_s+' s. Missing intervals excluded.'
+if(!$('idle').dataset.init){$('idle').value=s.idle_w;$('load').value=s.load_w;$('idle').dataset.init='1'}
+$("lifetime").textContent="Lifetime estimate on this PC: "+totals.lifetime.toLocaleString()+" tokens. Use Publish.cmd to update GitHub.";let hot=s.temp!=null&&s.temp>=+$('limit').value
+$('notice').textContent=hot?'Temperature reached your alert setting. Pause heavy work and check cooling.':s.temp==null?'GPU telemetry unavailable. Check nvidia-smi.':''
+card('a','GPU temperature',fmt(s.temp,'°C'),'Alert at '+Number($('limit').value)+'°C')
+card('b','GPU utilization',fmt(s.gpu,'%'),'Current workload')
+card('c','Video memory',s.cap&&s.used!=null?Math.round(100*s.used/s.cap)+'%':'—',fmt(s.used)+' / '+fmt(s.cap)+' MiB')
+card('d','CPU utilization',fmt(s.cpu,'%'),'All logical processors')
+$('models').textContent=s.models?.length?s.models.map(x=>x.name+' · '+x.size+' GiB · '+x.pct+'% GPU · '+fmt(x.context)+' context tokens').join(' | '):s.models?'Online · no model loaded':'API unavailable · open Ollama'
+$('run').disabled=hot||!s.models||test.state==='Running'
+$('result').textContent=test.rate!=null?test.rate+' tokens/s · '+test.tokens+' generated · '+fmt(test.prompt)+' prompt tokens · '+test.seconds+' s total · '+test.load+' ms load · '+test.at:test.state||'Run a local prompt to measure speed.'
+$('storage').innerHTML=''
+for(let [name,free,total] of [['RAM',s.capacity-s.ram,s.capacity],...['C','D'].map(k=>[k+' drive',...(s[k]||[])])]){
+$('storage').innerHTML+='<p>'+name+'　'+(total?free.toFixed(1)+' GiB free of '+total+' GiB':'—')+'</p>'+(total?'<progress max="'+total+'" value="'+(total-free)+'"></progress>':'')}
+draw()}
+let token='',totals={},timer
+function closeView(){token='';document.body.replaceChildren();location.replace('/')}
+async function call(path,data){
+const r=await fetch(path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined})
+if(r.status===401&&token)closeView()
+if(!r.ok)throw Error()
+return r}
+$('unlock').onclick=async()=>{
+try{token=await (await call('/login',{code:$('pass').value})).json();$('pass').value='';$('gate').hidden=true;$('panel').hidden=false;timer=setTimeout(closeView,900000);refresh()}
+catch{$('msg').textContent='Unable to unlock. Check your passphrase.'}}
+$('pass').onkeydown=e=>{if(e.key==='Enter')$('unlock').click()}
+$('logout').onclick=()=>{call('/logout',{}).catch(()=>{}).finally(closeView)}
+window.addEventListener('pageshow',e=>{if(e.persisted)closeView()})
+$('csv').onclick=async()=>{let a=document.createElement('a');a.download='Pulse.csv';a.href=URL.createObjectURL(await (await call('/samples.csv')).blob());a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+$('apply').onclick=async()=>{try{await call('/settings',{idle:$('idle').value,load:$('load').value});$('feedback').textContent='Applied to future samples'}catch{$('feedback').textContent='Check values. Enter 0 < idle ≤ load ≤ 1000.'}}
+$('ask').onclick=async()=>{if(!$('question').value.trim())return
+$('ask').disabled=true;$('answer').textContent='Running locally…'
+try{let r=await(await call('/ask',{prompt:$('question').value})).json();$('answer').textContent=r.answer+' • '+r.tokens+' local tokens';refresh()}
+catch{$('answer').textContent='Request failed. Check Ollama and qwen2.5:3b.'}finally{$('ask').disabled=false}}
+async function refresh(){if(!token)return
+try{[rows,test,totals]=await (await call('/data')).json();render()}catch{$('status').textContent='Disconnected · readings frozen';$('run').disabled=true}}
+$('run').onclick=async()=>{$('run').disabled=true;await call('/test',{});refresh()}
+$('limit').onchange=render;$('span').onchange=draw;window.onresize=draw;setInterval(refresh,5000)
+</script>
+
+
+
